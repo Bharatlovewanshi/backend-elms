@@ -1,0 +1,28 @@
+# Maven build output
+target/
+*.class
+
+# Logs
+*.log
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Eclipse IDE files
+.classpath
+.project
+.settings/
+.metadata/
+
+# SonarLint
+.sonarlint/
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.swp

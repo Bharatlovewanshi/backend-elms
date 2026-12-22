@@ -1,0 +1,70 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "admin-service": {
+      "root": "admin-service/",
+      "runtime": "container",
+      "entrypoint": "Dockerfile",
+      "bindings": [
+        {
+          "type": "service",
+          "service": "employee-service",
+          "format": "url",
+          "env": "EMPLOYEE_SERVICE_URL"
+        },
+        {
+          "type": "service",
+          "service": "manager-service",
+          "format": "url",
+          "env": "LEAVE_SERVICE_URL"
+        }
+      ]
+    },
+    "employee-service": {
+      "root": "employee-service/",
+      "runtime": "container",
+      "entrypoint": "Dockerfile",
+      "bindings": [
+        {
+          "type": "service",
+          "service": "manager-service",
+          "format": "url",
+          "env": "MANAGER_SERVICE_URL"
+        }
+      ]
+    },
+    "manager-service": {
+      "root": "manager-service/",
+      "runtime": "container",
+      "entrypoint": "Dockerfile",
+      "bindings": [
+        {
+          "type": "service",
+          "service": "employee-service",
+          "format": "url",
+          "env": "EMPLOYEE_SERVICE_URL"
+        }
+      ]
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/admin-api/(.*)",
+      "destination": {
+        "service": "admin-service"
+      }
+    },
+    {
+      "source": "/employee-api/(.*)",
+      "destination": {
+        "service": "employee-service"
+      }
+    },
+    {
+      "source": "/manager-api/(.*)",
+      "destination": {
+        "service": "manager-service"
+      }
+    }
+  ]
+}
