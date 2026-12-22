@@ -1,7 +1,4 @@
-<<<<<<< HEAD
 
-=======
->>>>>>> b8fcbf7fa446706adce67f5f6601ebec35181615
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "services": {
@@ -20,22 +17,6 @@
           "type": "service",
           "service": "manager-service",
           "format": "url",
-<<<<<<< HEAD
-=======
-          "env": "LEAVE_SERVICE_URL"
-        }
-      ]
-    },
-    "employee-service": {
-      "root": "employee-service/",
-      "runtime": "container",
-      "entrypoint": "Dockerfile",
-      "bindings": [
-        {
-          "type": "service",
-          "service": "manager-service",
-          "format": "url",
->>>>>>> b8fcbf7fa446706adce67f5f6601ebec35181615
           "env": "MANAGER_SERVICE_URL"
         }
       ]
@@ -52,14 +33,11 @@
           "env": "EMPLOYEE_SERVICE_URL"
         }
       ]
-<<<<<<< HEAD
     },
     "employee-service": {
       "root": "employee-service/",
       "runtime": "container",
       "entrypoint": "Dockerfile"
-=======
->>>>>>> b8fcbf7fa446706adce67f5f6601ebec35181615
     }
   },
   "rewrites": [
@@ -82,8 +60,4 @@
       }
     }
   ]
-<<<<<<< HEAD
 }
-=======
-}
->>>>>>> b8fcbf7fa446706adce67f5f6601ebec35181615
