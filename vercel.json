@@ -1,3 +1,4 @@
+
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "services": {
@@ -12,19 +13,6 @@
           "format": "url",
           "env": "EMPLOYEE_SERVICE_URL"
         },
-        {
-          "type": "service",
-          "service": "manager-service",
-          "format": "url",
-          "env": "LEAVE_SERVICE_URL"
-        }
-      ]
-    },
-    "employee-service": {
-      "root": "employee-service/",
-      "runtime": "container",
-      "entrypoint": "Dockerfile",
-      "bindings": [
         {
           "type": "service",
           "service": "manager-service",
@@ -45,6 +33,11 @@
           "env": "EMPLOYEE_SERVICE_URL"
         }
       ]
+    },
+    "employee-service": {
+      "root": "employee-service/",
+      "runtime": "container",
+      "entrypoint": "Dockerfile"
     }
   },
   "rewrites": [
