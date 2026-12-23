@@ -3,9 +3,11 @@ package com.leave.manager.controller;
 
 import java.util.List;
 
+import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.Authentication;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
 
 import com.leave.manager.dto.response.NotificationResponse;
@@ -13,6 +15,7 @@ import com.leave.manager.exception.InvalidDecisionException;
 import com.leave.manager.security.JwtService;
 import com.leave.manager.service.NotificationService;
 
+import jakarta.validation.constraints.Positive;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -20,6 +23,7 @@ import lombok.extern.slf4j.Slf4j;
 @RequestMapping("/api/notifications")
 @RequiredArgsConstructor
 @Slf4j
+@Validated
 public class NotificationController {
 
     private final NotificationService notificationService;
@@ -27,64 +31,71 @@ public class NotificationController {
     private final JdbcTemplate jdbcTemplate;
 
     /**
-     * Get notifications for the authenticated employee.
+     * Retrieves notifications belonging to the authenticated employee.
      */
     @GetMapping
     public ResponseEntity<List<NotificationResponse>> getEmployeeNotifications(
             Authentication authentication) {
 
-    	Long userId =
-    		    jwtService.extractUserIdFromAuthentication(authentication);
+        Long employeeId = getAuthenticatedEmployeeId(authentication);
 
-    		Long employeeId = jdbcTemplate.queryForObject(
-    		    "SELECT employee_id FROM admin_employees WHERE user_id = ?",
-    		    Long.class,
-    		    userId
-    		);
-    		
+        List<NotificationResponse> notifications =
+                notificationService.getEmployeeNotifications(employeeId);
+
+        log.debug(
+                "Employee notifications retrieved. Employee ID: {}, Count: {}",
+                employeeId,
+                notifications == null ? 0 : notifications.size()
+        );
+
         return ResponseEntity.ok(
-                notificationService.getEmployeeNotifications(employeeId)
+                notifications == null ? List.of() : notifications
         );
     }
 
     /**
-     * Get unread notification count for employee.
+     * Retrieves the unread notification count for the authenticated employee.
      */
     @GetMapping("/unread-count")
     public ResponseEntity<Long> getUnreadNotificationCount(
             Authentication authentication) {
 
-        Long employeeId =
-                jwtService.extractUserIdFromAuthentication(authentication);
+        Long employeeId = getAuthenticatedEmployeeId(authentication);
+
+        Long unreadCount =
+                notificationService.getUnreadNotificationCount(employeeId);
 
         return ResponseEntity.ok(
-                notificationService.getUnreadNotificationCount(employeeId)
+                unreadCount == null ? 0L : unreadCount
         );
     }
 
     /**
-     * Mark employee notification as read.
+     * Marks an employee notification as read.
      */
     @PatchMapping("/{notificationId}/read")
-    public ResponseEntity<?> markAsRead(
-            @PathVariable Long notificationId,
+    public ResponseEntity<String> markAsRead(
+            @PathVariable @Positive Long notificationId,
             Authentication authentication) {
 
-        Long userId = jwtService.extractUserIdFromAuthentication(authentication);
+        Long employeeId = getAuthenticatedEmployeeId(authentication);
 
-        Long employeeId = jdbcTemplate.queryForObject(
-                "SELECT employee_id FROM admin_employees WHERE user_id = ?",
-                Long.class,
-                userId
+        notificationService.markNotificationAsRead(
+                notificationId,
+                employeeId
         );
 
-        notificationService.markNotificationAsRead(notificationId, employeeId);
+        log.info(
+                "Employee notification marked as read. Employee ID: {}, Notification ID: {}",
+                employeeId,
+                notificationId
+        );
 
         return ResponseEntity.ok("Notification marked as read");
     }
 
     /**
-     * Get notification delivery records for authenticated manager.
+     * Retrieves notifications belonging to the authenticated manager.
      */
     @GetMapping("/manager")
     public ResponseEntity<List<NotificationResponse>> getManagerNotifications(
@@ -92,22 +103,26 @@ public class NotificationController {
 
         Long managerId = getAuthenticatedManagerId(authentication);
 
-        log.info(
-                "Fetching notifications for manager ID: {}",
-                managerId
+        List<NotificationResponse> notifications =
+                notificationService.getManagerNotifications(managerId);
+
+        log.debug(
+                "Manager notifications retrieved. Manager ID: {}, Count: {}",
+                managerId,
+                notifications == null ? 0 : notifications.size()
         );
 
         return ResponseEntity.ok(
-                notificationService.getManagerNotifications(managerId)
+                notifications == null ? List.of() : notifications
         );
     }
 
     /**
-     * Mark manager notification as read.
+     * Marks a manager notification as read.
      */
     @PatchMapping("/manager/{notificationId}/read")
     public ResponseEntity<String> markManagerNotificationAsRead(
-            @PathVariable Long notificationId,
+            @PathVariable @Positive Long notificationId,
             Authentication authentication) {
 
         Long managerId = getAuthenticatedManagerId(authentication);
@@ -117,21 +132,65 @@ public class NotificationController {
                 managerId
         );
 
+        log.info(
+                "Manager notification marked as read. Manager ID: {}, Notification ID: {}",
+                managerId,
+                notificationId
+        );
+
         return ResponseEntity.ok(
                 "Manager notification marked as read successfully."
         );
     }
 
     /**
-     * Resolve the authenticated manager's profile ID.
+     * Resolves the employee profile ID using the authenticated JWT user ID.
+     */
+    private Long getAuthenticatedEmployeeId(Authentication authentication) {
+
+        Long userId =
+                jwtService.extractUserIdFromAuthentication(authentication);
+
+        try {
+            Long employeeId = jdbcTemplate.queryForObject(
+                    "SELECT employee_id FROM admin_employees WHERE user_id = ?",
+                    Long.class,
+                    userId
+            );
+
+            if (employeeId == null || employeeId <= 0) {
+                throw new InvalidDecisionException(
+                        "Employee profile not found"
+                );
+            }
+
+            return employeeId;
+
+        } catch (EmptyResultDataAccessException exception) {
+            log.warn(
+                    "Employee profile not found for authenticated user ID: {}",
+                    userId
+            );
+
+            throw new InvalidDecisionException(
+                    "Employee profile not found"
+            );
+        }
+    }
+
+    /**
+     * Resolves the authenticated manager's profile ID.
      */
     private Long getAuthenticatedManagerId(Authentication authentication) {
 
         if (authentication == null
                 || !authentication.isAuthenticated()
+                || authentication.getAuthorities() == null
                 || authentication.getAuthorities().stream()
                         .noneMatch(authority ->
-                                "ROLE_MANAGER".equals(authority.getAuthority()))) {
+                                authority != null
+                                        && "ROLE_MANAGER".equals(
+                                                authority.getAuthority()))) {
 
             throw new InvalidDecisionException(
                     "Manager authentication is required"
@@ -140,28 +199,33 @@ public class NotificationController {
 
         String email = authentication.getName();
 
-        log.info("Resolving manager profile for email: {}", email);
-
-        Long managerId;
+        if (email == null || email.isBlank()) {
+            throw new InvalidDecisionException(
+                    "Manager authentication details are unavailable"
+            );
+        }
 
         try {
-            managerId = jdbcTemplate.queryForObject(
+            Long managerId = jdbcTemplate.queryForObject(
                     "SELECT manager_id FROM admin_managers WHERE email = ?",
                     Long.class,
                     email
             );
-        } catch (org.springframework.dao.EmptyResultDataAccessException exception) {
+
+            if (managerId == null || managerId <= 0) {
+                throw new InvalidDecisionException(
+                        "Manager profile not found"
+                );
+            }
+
+            return managerId;
+
+        } catch (EmptyResultDataAccessException exception) {
+            log.warn("Manager profile not found for authenticated account");
+
             throw new InvalidDecisionException(
                     "Manager profile not found"
             );
         }
-
-        if (managerId == null || managerId <= 0) {
-            throw new InvalidDecisionException(
-                    "Manager profile not found"
-            );
-        }
-
-        return managerId;
     }
 }

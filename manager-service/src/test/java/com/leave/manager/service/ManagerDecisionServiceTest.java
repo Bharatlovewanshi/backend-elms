@@ -291,44 +291,43 @@ class ManagerDecisionServiceTest {
         verifyNoInteractions(notificationService);
     }
 
-    // Test 5: Employee Service unavailable
-    @Test
-    void shouldThrowExceptionWhenEmployeeServiceIsUnavailable() {
+    // Test 5: Employee Service unavailable    
+	@Test
+	void shouldThrowExceptionWhenEmployeeServiceIsUnavailable() {
+	
+	    ManagerDecisionRequest request =
+	            createDecisionRequest(107L, DecisionType.APPROVED);
+	
+	    when(managerDecisionRepository.findByLeaveRequestId(107L))
+	            .thenReturn(Optional.empty());
+	
+	    FeignException exception = mock(FeignException.class);
+	
+	    when(exception.status()).thenReturn(503);
+	
+	    when(employeeServiceClient.getPendingLeaves(AUTHORIZATION))
+	            .thenThrow(exception);
+	
+	    assertThrows(
+	            ServiceCommunicationException.class,
+	            () -> managerDecisionService.processDecision(
+	                    request,
+	                    AUTHORIZATION
+	            )
+	    );
+	
+	    verify(employeeServiceClient)
+	            .getPendingLeaves(AUTHORIZATION);
+	
+	    verify(employeeServiceClient, never())
+	            .decideLeave(anyLong(), anyString(), anyString());
+	
+	    verify(managerDecisionRepository, never())
+	            .saveAndFlush(any(ManagerDecision.class));
+	
+	    verifyNoInteractions(notificationService);
+	}
 
-        ManagerDecisionRequest request =
-                createDecisionRequest(107L, DecisionType.APPROVED);
-
-        when(managerDecisionRepository.findByLeaveRequestId(107L))
-                .thenReturn(Optional.empty());
-
-        FeignException exception = mock(FeignException.class);
-
-        when(exception.status()).thenReturn(503);
-        when(exception.contentUTF8())
-                .thenReturn("Employee Service unavailable");
-
-        when(employeeServiceClient.getPendingLeaves(AUTHORIZATION))
-                .thenThrow(exception);
-
-        assertThrows(
-                ServiceCommunicationException.class,
-                () -> managerDecisionService.processDecision(
-                        request,
-                        AUTHORIZATION
-                )
-        );
-
-        verify(employeeServiceClient)
-                .getPendingLeaves(AUTHORIZATION);
-
-        verify(employeeServiceClient, never())
-                .decideLeave(anyLong(), anyString(), anyString());
-
-        verify(managerDecisionRepository, never())
-                .saveAndFlush(any(ManagerDecision.class));
-
-        verifyNoInteractions(notificationService);
-    }
 
     // Test 6: Invalid JWT role
     @Test

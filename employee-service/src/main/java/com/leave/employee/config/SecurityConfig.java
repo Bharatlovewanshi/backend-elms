@@ -39,6 +39,7 @@ public class SecurityConfig {
 
         configuration.setAllowedOrigins(
                 List.of(
+                        "https://frontend-elms.vercel.app",
                         "http://localhost:5173",
                         "http://localhost:3000"
                 )
@@ -78,89 +79,39 @@ public class SecurityConfig {
 
         http
             .cors(Customizer.withDefaults())
-
             .csrf(csrf -> csrf.disable())
-
             .sessionManagement(session -> session
-                    .sessionCreationPolicy(
-                            SessionCreationPolicy.STATELESS
-                    )
-            )
-
+                    .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .exceptionHandling(exception -> exception
                     .authenticationEntryPoint(
-                            new HttpStatusEntryPoint(
-                                    HttpStatus.UNAUTHORIZED
-                            )
-                    )
-            )
-
+                            new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
             .authorizeHttpRequests(auth -> auth
-
-                    // Swagger documentation
                     .requestMatchers(
                             "/swagger-ui/**",
                             "/swagger-ui.html",
                             "/v3/api-docs/**"
                     ).permitAll()
-
-                    // Manager APIs
-                    .requestMatchers(
-                            "/api/manager/**"
-                    ).hasRole("MANAGER")
-
-                    // Employee leave APIs
+                    .requestMatchers("/api/manager/**").hasRole("MANAGER")
                     .requestMatchers(
                             "/api/employees/me/leaves",
                             "/api/employees/me/leaves/**"
                     ).hasRole("EMPLOYEE")
-
-                    // Get all employees
-                    .requestMatchers(
-                            HttpMethod.GET,
-                            "/api/employees"
-                    ).hasAnyRole("MANAGER", "ADMIN")
-
-                    // Get own employee profile
-                    .requestMatchers(
-                            HttpMethod.GET,
-                            "/api/employees/me"
-                    ).hasAnyRole("EMPLOYEE", "MANAGER", "ADMIN")
-
-                    // Get employee by ID
-                    .requestMatchers(
-                            HttpMethod.GET,
-                            "/api/employees/*"
-                    ).hasAnyRole("MANAGER", "ADMIN")
-
-                    // Create employee
-                    .requestMatchers(
-                            HttpMethod.POST,
-                            "/api/employees"
-                    ).hasRole("ADMIN")
-
-                    // Update own profile
-                    .requestMatchers(
-                            HttpMethod.PUT,
-                            "/api/employees/me"
-                    ).hasAnyRole("EMPLOYEE", "MANAGER", "ADMIN")
-
-                    // Update employee by ID
-                    .requestMatchers(
-                            HttpMethod.PUT,
-                            "/api/employees/*"
-                    ).hasRole("ADMIN")
-
-                    // Delete employee
-                    .requestMatchers(
-                            HttpMethod.DELETE,
-                            "/api/employees/**"
-                    ).hasRole("ADMIN")
-
-                    // All remaining endpoints require authentication
+                    .requestMatchers(HttpMethod.GET, "/api/employees")
+                    .hasAnyRole("MANAGER", "ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/api/employees/me")
+                    .hasAnyRole("EMPLOYEE", "MANAGER", "ADMIN")
+                    .requestMatchers(HttpMethod.GET, "/api/employees/*")
+                    .hasAnyRole("MANAGER", "ADMIN")
+                    .requestMatchers(HttpMethod.POST, "/api/employees")
+                    .hasRole("ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/api/employees/me")
+                    .hasAnyRole("EMPLOYEE", "MANAGER", "ADMIN")
+                    .requestMatchers(HttpMethod.PUT, "/api/employees/*")
+                    .hasRole("ADMIN")
+                    .requestMatchers(HttpMethod.DELETE, "/api/employees/**")
+                    .hasRole("ADMIN")
                     .anyRequest().authenticated()
             )
-
             .addFilterBefore(
                     jwtAuthenticationFilter,
                     UsernamePasswordAuthenticationFilter.class
@@ -169,7 +120,6 @@ public class SecurityConfig {
         return http.build();
     }
 
-    // Prevent duplicate servlet-container registration of JWT filter
     @Bean
     public FilterRegistrationBean<JwtAuthenticationFilter>
             jwtFilterRegistration(
