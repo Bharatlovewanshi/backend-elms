@@ -20,21 +20,60 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+/**
+ * Filter responsible for authenticating incoming requests using JWT tokens.
+ *
+ * <p>Extracts the Bearer token from the Authorization header, validates
+ * the token, retrieves user claims, and establishes authentication
+ * in the Spring Security context.</p>
+ *
+ * <p>Requests without an Authorization header are allowed to continue
+ * through the filter chain so that Spring Security can apply the
+ * configured authorization rules.</p>
+ */
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
+    /**
+     * Logger used for authentication events and debugging information.
+     */
     private static final Logger logger =
             LoggerFactory.getLogger(JwtAuthenticationFilter.class);
 
+    /**
+     * Roles permitted by the application.
+     */
     private static final Set<String> ALLOWED_ROLES =
             Set.of("MANAGER", "EMPLOYEE", "ADMIN");
 
+    /**
+     * Service responsible for JWT parsing and validation.
+     */
     private final JwtService jwtService;
 
+    /**
+     * Creates the JWT authentication filter.
+     *
+     * @param jwtService service used to validate tokens and extract claims
+     */
     public JwtAuthenticationFilter(JwtService jwtService) {
         this.jwtService = jwtService;
     }
 
+    /**
+     * Processes each incoming request and establishes JWT authentication
+     * when a valid Bearer token is provided.
+     *
+     * <p>Validates the Authorization header, verifies the JWT, extracts
+     * the email, role, and user ID, and stores the authenticated user
+     * in the Spring Security context.</p>
+     *
+     * @param request the incoming HTTP request
+     * @param response the HTTP response
+     * @param filterChain the remaining filter chain
+     * @throws ServletException if servlet processing fails
+     * @throws IOException if an input or output error occurs
+     */
     @Override
     protected void doFilterInternal(
             HttpServletRequest request,
@@ -54,7 +93,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 authorizationHeader != null
         );
 
-        // No token supplied.
+        // Continue without JWT when the Authorization header is absent.
         if (authorizationHeader == null) {
             logger.warn(
                     "JWT missing for request: {}",
@@ -65,7 +104,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
-        // Validate Authorization header format.
+        // Ensure that the Authorization header uses the Bearer scheme.
         if (!authorizationHeader.startsWith("Bearer ")) {
             logger.warn(
                     "Invalid Authorization header format for: {}",
@@ -79,6 +118,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
+        // Extract the token after removing the Bearer prefix.
         String token =
                 authorizationHeader.substring(7).trim();
 
@@ -96,7 +136,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             logger.info("Starting JWT validation for {}", requestUri);
 
-            // Validate JWT signature, expiration and claims.
+            // Verify the JWT signature, expiration, and required claims.
             boolean tokenValid =
                     jwtService.isTokenValid(token);
 
@@ -115,7 +155,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 return;
             }
 
-            // Extract JWT claims.
+            // Extract user information from the validated JWT.
             String email =
                     jwtService.extractEmail(token);
 
@@ -132,7 +172,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                     userId
             );
 
-            // Validate required claims.
+            // Ensure that all required claims contain valid values.
             if (email == null || email.isBlank()
                     || role == null
                     || !ALLOWED_ROLES.contains(role)
@@ -153,7 +193,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 return;
             }
 
-            // Set authentication in Spring Security context.
+            // Create authentication only when no authentication exists.
             if (SecurityContextHolder.getContext()
                     .getAuthentication() == null) {
 
@@ -168,9 +208,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                                 )
                         );
 
-                // Store authenticated user ID.
+                // Store the authenticated user's ID for downstream services.
                 authentication.setDetails(userId);
 
+                // Register the authenticated user in Spring Security.
                 SecurityContextHolder.getContext()
                         .setAuthentication(authentication);
 
@@ -190,6 +231,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         } catch (Exception exception) {
 
+            // Reject the request if token parsing or validation fails.
             logger.error(
                     "JWT validation failed for request: {}. Exception type: {}, message: {}",
                     requestUri,
@@ -205,10 +247,19 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return;
         }
 
-        // Continue to controller and authorization checks.
+        // Continue processing through the remaining security filters.
         filterChain.doFilter(request, response);
     }
 
+    /**
+     * Rejects an unauthenticated request with an HTTP 401 response.
+     *
+     * <p>Clears the current SecurityContext before sending the error response.</p>
+     *
+     * @param response the HTTP response
+     * @param message the reason for rejecting the request
+     * @throws IOException if writing the response fails
+     */
     private void rejectRequest(
             HttpServletResponse response,
             String message) throws IOException {
@@ -222,7 +273,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 message
         );
     }
-    
+
+    /**
+     * Determines whether the JWT filter should be skipped for a request.
+     *
+     * <p>The internal leave-event notification endpoint is excluded
+     * because it uses its own internal secret-based authentication.</p>
+     *
+     * @param request the incoming HTTP request
+     * @return {@code true} if JWT filtering should be skipped;
+     *         otherwise, {@code false}
+     */
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         return "POST".equalsIgnoreCase(request.getMethod())

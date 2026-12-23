@@ -4,6 +4,7 @@ package com.leave.manager.service;
 import java.util.List;
 import java.util.Objects;
 
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -25,6 +26,13 @@ import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
+/**
+ * Implements manager leave decision operations.
+ *
+ * <p>Responsible for validating manager requests, communicating with
+ * Employee Service, saving manager decisions, sending notifications,
+ * and retrieving manager decision history.</p>
+ */
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -37,7 +45,15 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
     private final JdbcTemplate jdbcTemplate;
 
     /**
-     * Processes manager approval or rejection.
+     * Processes a manager's approval or rejection of a leave request.
+     *
+     * <p>Verifies manager identity, checks the pending leave request,
+     * updates Employee Service, persists the decision, and triggers
+     * employee notifications.</p>
+     *
+     * @param request manager decision request
+     * @param authorization authenticated manager's Bearer token
+     * @return saved manager decision with associated leave details
      */
     @Override
     @Transactional
@@ -45,17 +61,16 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
             ManagerDecisionRequest request,
             String authorization) {
 
-        // 1. Validate request
+        // Validate the incoming request before processing.
         validateRequest(request);
 
-        // 2. Extract actual manager ID from database
+        // Resolve the manager's actual database ID.
         Long managerId = extractManagerId(authorization);
 
         Long leaveRequestId = request.getLeaveRequestId();
-
         DecisionType decisionType = request.getDecision();
 
-        // 3. Validate rejection reason
+        // A rejection must always include a meaningful reason.
         if (decisionType == DecisionType.REJECTED
                 && (request.getRejectionReason() == null
                 || request.getRejectionReason().isBlank())) {
@@ -65,7 +80,7 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
             );
         }
 
-        // 4. Check whether a decision already exists
+        // Prevent processing a leave request that already has a decision.
         if (managerDecisionRepository
                 .findByLeaveRequestId(leaveRequestId)
                 .isPresent()) {
@@ -76,7 +91,7 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
             );
         }
 
-        // 5. Verify that the leave is pending and assigned to this manager
+        // Verify that the leave request is pending and assigned to this manager.
         PendingLeaveResponse pendingLeave = getPendingLeave(
                 leaveRequestId,
                 authorization
@@ -84,11 +99,10 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
 
         validatePendingLeave(pendingLeave, leaveRequestId);
 
-        // 6. Update leave status in Employee Service first
+        // Update the leave status in Employee Service first.
         PendingLeaveResponse updatedLeave;
 
         try {
-
             updatedLeave = employeeServiceClient.decideLeave(
                     leaveRequestId,
                     decisionType.name(),
@@ -104,11 +118,9 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
         } catch (FeignException exception) {
 
             log.error(
-                    "Employee Service decision update failed. "
-                            + "Leave ID: {}, HTTP Status: {}, Response: {}",
+                    "Employee Service decision update failed. Leave ID: {}, HTTP Status: {}",
                     leaveRequestId,
                     exception.status(),
-                    exception.contentUTF8(),
                     exception
             );
 
@@ -119,14 +131,11 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
             );
         }
 
-        if (updatedLeave == null) {
+        // Verify that Employee Service returned the expected leave details.
+        validateUpdatedLeave(updatedLeave, leaveRequestId,
+                pendingLeave.getEmployeeId());
 
-            throw new ServiceCommunicationException(
-                    "Employee Service returned an empty response after updating the leave"
-            );
-        }
-
-        // 7. Save manager decision only after Employee Service succeeds
+        // Persist the manager's decision after Employee Service succeeds.
         ManagerDecision decision = new ManagerDecision();
 
         decision.setLeaveRequestId(leaveRequestId);
@@ -142,15 +151,14 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
         ManagerDecision savedDecision;
 
         try {
-
             savedDecision = managerDecisionRepository.saveAndFlush(decision);
 
         } catch (DataIntegrityViolationException exception) {
 
-            log.error(
+            // The database constraint protects against concurrent duplicate decisions.
+            log.warn(
                     "Duplicate decision detected for leave request {}",
-                    leaveRequestId,
-                    exception
+                    leaveRequestId
             );
 
             throw new InvalidDecisionException(
@@ -159,7 +167,7 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
             );
         }
 
-        // 8. Send notifications
+        // Notification failures are handled separately from the decision flow.
         sendDecisionNotifications(savedDecision, updatedLeave);
 
         log.info(
@@ -169,12 +177,13 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
                 decisionType
         );
 
-        // 9. Return response
         return mapToResponse(savedDecision, authorization);
     }
 
     /**
-     * Validates the decision request.
+     * Validates the incoming manager decision request.
+     *
+     * @param request request to validate
      */
     private void validateRequest(ManagerDecisionRequest request) {
 
@@ -199,18 +208,20 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
 
     /**
      * Retrieves a pending leave request assigned to the authenticated manager.
+     *
+     * @param leaveRequestId leave request identifier
+     * @param authorization authenticated manager's Bearer token
+     * @return matching pending leave request
      */
     private PendingLeaveResponse getPendingLeave(
             Long leaveRequestId,
             String authorization) {
 
         try {
-
             List<PendingLeaveResponse> pendingLeaves =
                     employeeServiceClient.getPendingLeaves(authorization);
 
             if (pendingLeaves == null) {
-
                 throw new ServiceCommunicationException(
                         "Employee Service returned an empty pending leave response"
                 );
@@ -229,10 +240,9 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
 
             log.error(
                     "Failed to retrieve pending leave from Employee Service. "
-                            + "Leave ID: {}, HTTP Status: {}, Response: {}",
+                            + "Leave ID: {}, HTTP Status: {}",
                     leaveRequestId,
                     exception.status(),
-                    exception.contentUTF8(),
                     exception
             );
 
@@ -245,7 +255,10 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
     }
 
     /**
-     * Validates the pending leave response.
+     * Validates the leave details received from Employee Service.
+     *
+     * @param leave pending leave response
+     * @param leaveRequestId expected leave request ID
      */
     private void validatePendingLeave(
             PendingLeaveResponse leave,
@@ -264,7 +277,37 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
     }
 
     /**
-     * Sends in-app and email notifications.
+     * Validates the response received after updating the leave status.
+     *
+     * <p>Ensures Employee Service returned details for the same leave
+     * request and employee that were originally validated.</p>
+     *
+     * @param updatedLeave updated leave response
+     * @param leaveRequestId expected leave request ID
+     * @param employeeId expected employee ID
+     */
+    private void validateUpdatedLeave(
+            PendingLeaveResponse updatedLeave,
+            Long leaveRequestId,
+            Long employeeId) {
+
+        if (updatedLeave == null
+                || updatedLeave.getLeaveRequestId() == null
+                || !leaveRequestId.equals(updatedLeave.getLeaveRequestId())
+                || updatedLeave.getEmployeeId() == null
+                || !employeeId.equals(updatedLeave.getEmployeeId())) {
+
+            throw new ServiceCommunicationException(
+                    "Employee Service returned invalid leave details after updating the status"
+            );
+        }
+    }
+
+    /**
+     * Sends in-app and email notifications after a manager decision.
+     *
+     * @param decision saved manager decision
+     * @param leave updated leave details
      */
     private void sendDecisionNotifications(
             ManagerDecision decision,
@@ -272,12 +315,16 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
 
         String decisionStatus = decision.getDecision().name();
 
+        String employeeName = leave.getEmployeeName();
+
+        if (employeeName == null || employeeName.isBlank()) {
+            employeeName = "Employee";
+        }
+
         StringBuilder messageBuilder = new StringBuilder();
 
         messageBuilder.append("Dear ")
-                .append(leave.getEmployeeName() == null
-                        ? "Employee"
-                        : leave.getEmployeeName())
+                .append(employeeName)
                 .append(",\n\n");
 
         messageBuilder.append("Your leave request has been ")
@@ -313,9 +360,8 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
 
         String message = messageBuilder.toString();
 
-        // In-app notification
+        // Create the employee's in-app notification.
         try {
-
             notificationService.sendInAppNotification(
                     decision,
                     leave.getEmployeeId(),
@@ -331,7 +377,7 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
             );
         }
 
-        // Check employee email
+        // Skip email delivery if the employee does not have an email address.
         if (leave.getEmployeeEmail() == null
                 || leave.getEmployeeEmail().isBlank()) {
 
@@ -344,13 +390,12 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
             return;
         }
 
-        // Email notification
         String subject = "Leave Request #"
                 + decision.getLeaveRequestId()
                 + " - " + decisionStatus;
 
+        // Send the email notification independently of in-app notification delivery.
         try {
-
             notificationService.sendEmail(
                     decision,
                     leave.getEmployeeId(),
@@ -371,16 +416,18 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
 
     /**
      * Retrieves pending leave requests for the authenticated manager.
+     *
+     * @param authorization authenticated manager's Bearer token
+     * @return pending leave requests, or an empty list if no response is returned
      */
     @Override
     public List<PendingLeaveResponse> getPendingLeaveRequests(
             String authorization) {
 
-        // Validate manager identity
+        // Ensure that the caller is an authenticated manager.
         extractManagerId(authorization);
 
         try {
-
             List<PendingLeaveResponse> response =
                     employeeServiceClient.getPendingLeaves(authorization);
 
@@ -389,9 +436,8 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
         } catch (FeignException exception) {
 
             log.error(
-                    "Failed to retrieve pending leaves. HTTP Status: {}, Response: {}",
+                    "Failed to retrieve pending leaves. HTTP Status: {}",
                     exception.status(),
-                    exception.contentUTF8(),
                     exception
             );
 
@@ -404,9 +450,13 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
     }
 
     /**
-     * Retrieves decision history for the authenticated manager only.
+     * Retrieves decision history belonging to the authenticated manager.
+     *
+     * @param authorization authenticated manager's Bearer token
+     * @return manager's decision history
      */
     @Override
+    @Transactional(readOnly = true)
     public List<ManagerDecisionResponse> getManagerDecisions(
             String authorization) {
 
@@ -419,10 +469,14 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
     }
 
     /**
-     * Extracts the actual manager ID from admin_managers
-     * using the email present in the authenticated JWT.
+     * Extracts the actual manager ID from the admin_managers table
+     * using the email stored in the authenticated JWT.
      *
-     * JWT userId is not the same as admin_managers.manager_id.
+     * <p>The JWT user ID is not assumed to be the same as the
+     * admin_managers manager ID.</p>
+     *
+     * @param authorization authenticated manager's Bearer token
+     * @return actual manager database ID
      */
     private Long extractManagerId(String authorization) {
 
@@ -436,10 +490,9 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
         }
 
         try {
-
             String token = authorization.substring(7).trim();
 
-            // Validate JWT signature, expiration and claims.
+            // Verify token signature, expiration, and required claims.
             if (!jwtService.isTokenValid(token)
                     || !"MANAGER".equals(jwtService.extractRole(token))) {
 
@@ -448,17 +501,15 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
                 );
             }
 
-            // Extract email from JWT subject.
             String email = jwtService.extractEmail(token);
 
             if (email == null || email.isBlank()) {
-
                 throw new InvalidDecisionException(
                         "Manager email is missing from authentication token"
                 );
             }
 
-            // Resolve manager_id using manager email.
+            // Resolve the manager's actual database ID using the JWT email.
             Long managerId = jdbcTemplate.queryForObject(
                     "SELECT manager_id FROM admin_managers WHERE email = ?",
                     Long.class,
@@ -466,15 +517,13 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
             );
 
             if (managerId == null || managerId <= 0) {
-
                 throw new InvalidDecisionException(
                         "Invalid manager ID"
                 );
             }
 
             log.info(
-                    "Authenticated manager resolved: email={}, managerId={}",
-                    email,
+                    "Authenticated manager identity resolved successfully. Manager ID: {}",
                     managerId
             );
 
@@ -490,11 +539,23 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
                     "Manager profile not found for authenticated email"
             );
 
-        } catch (Exception exception) {
+        } catch (DataAccessException exception) {
 
             log.error(
-                    "Failed to resolve manager identity",
+                    "Database error occurred while resolving manager identity",
                     exception
+            );
+
+            throw new ServiceCommunicationException(
+                    "Unable to retrieve manager profile from the database",
+                    exception
+            );
+
+        } catch (Exception exception) {
+
+            log.warn(
+                    "Manager authentication validation failed. Exception type: {}",
+                    exception.getClass().getSimpleName()
             );
 
             throw new InvalidDecisionException(
@@ -504,49 +565,57 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
     }
 
     /**
-     * Converts entity into response DTO.
+     * Converts a manager decision entity into its response DTO.
+     *
+     * <p>Fetches additional leave details from Employee Service.
+     * If the remote service is unavailable, the decision information
+     * is still returned without the additional leave details.</p>
+     *
+     * @param decision manager decision entity
+     * @param authorization authenticated manager's Bearer token
+     * @return populated manager decision response
      */
-private ManagerDecisionResponse mapToResponse(
-        ManagerDecision decision,
-        String authorization) {
+    private ManagerDecisionResponse mapToResponse(
+            ManagerDecision decision,
+            String authorization) {
 
-    ManagerDecisionResponse response = new ManagerDecisionResponse();
+        ManagerDecisionResponse response = new ManagerDecisionResponse();
 
-    response.setId(decision.getId());
-    response.setLeaveRequestId(decision.getLeaveRequestId());
-    response.setManagerId(decision.getManagerId());
-    response.setDecision(decision.getDecision());
-    response.setRejectionReason(decision.getRejectionReason());
-    response.setDecisionAt(decision.getDecisionAt());
+        response.setId(decision.getId());
+        response.setLeaveRequestId(decision.getLeaveRequestId());
+        response.setManagerId(decision.getManagerId());
+        response.setDecision(decision.getDecision());
+        response.setRejectionReason(decision.getRejectionReason());
+        response.setDecisionAt(decision.getDecisionAt());
 
-    try {
-        PendingLeaveResponse leave =
-                employeeServiceClient.getLeaveDetails(
-                        decision.getLeaveRequestId(),
-                        authorization
-                );
+        try {
+            PendingLeaveResponse leave =
+                    employeeServiceClient.getLeaveDetails(
+                            decision.getLeaveRequestId(),
+                            authorization
+                    );
 
-        if (leave != null) {
-            response.setEmployeeId(leave.getEmployeeId());
-            response.setEmployeeName(leave.getEmployeeName());
-            response.setEmployeeEmail(leave.getEmployeeEmail());
-            response.setLeaveType(leave.getLeaveType());
-            response.setStartDate(leave.getStartDate());
-            response.setEndDate(leave.getEndDate());
-            response.setReason(leave.getReason());
-            response.setStatus(leave.getStatus());
+            if (leave != null) {
+                response.setEmployeeId(leave.getEmployeeId());
+                response.setEmployeeName(leave.getEmployeeName());
+                response.setEmployeeEmail(leave.getEmployeeEmail());
+                response.setLeaveType(leave.getLeaveType());
+                response.setStartDate(leave.getStartDate());
+                response.setEndDate(leave.getEndDate());
+                response.setReason(leave.getReason());
+                response.setStatus(leave.getStatus());
+            }
+
+        } catch (FeignException exception) {
+
+            log.error(
+                    "Unable to fetch leave details for request {}. HTTP status: {}",
+                    decision.getLeaveRequestId(),
+                    exception.status(),
+                    exception
+            );
         }
 
-    } catch (FeignException exception) {
-        log.error(
-                "Unable to fetch leave details for request {}. HTTP status: {}, response: {}",
-                decision.getLeaveRequestId(),
-                exception.status(),
-                exception.contentUTF8(),
-                exception
-        );
+        return response;
     }
-
-    return response;
-}
 }
