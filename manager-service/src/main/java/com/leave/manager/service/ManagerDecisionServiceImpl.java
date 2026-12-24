@@ -24,6 +24,8 @@ import com.leave.manager.security.JwtService;
 import feign.FeignException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import jakarta.annotation.PostConstruct;
 
 /**
  * Implements manager leave decision operations.
@@ -616,5 +618,13 @@ public class ManagerDecisionServiceImpl implements ManagerDecisionService {
         }
 
         return response;
+    }
+    
+    @Value("${employee.service.url}")
+    private String employeeServiceUrl;
+
+    @PostConstruct
+    public void logEmployeeServiceUrl() {
+        log.info("Resolved Employee Service URL: {}", employeeServiceUrl);
     }
 }
