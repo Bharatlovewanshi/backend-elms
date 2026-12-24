@@ -1,4 +1,3 @@
-
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "services": {
@@ -37,7 +36,15 @@
     "employee-service": {
       "root": "employee-service/",
       "runtime": "container",
-      "entrypoint": "Dockerfile"
+      "entrypoint": "Dockerfile",
+      "bindings": [
+        {
+          "type": "service",
+          "service": "manager-service",
+          "format": "url",
+          "env": "MANAGER_SERVICE_URL"
+        }
+      ]
     }
   },
   "rewrites": [

@@ -36,7 +36,7 @@ public class SecurityConfig {
 
         configuration.setAllowedOrigins(
                 List.of(
-                		"https://frontend-elms.vercel.app",
+                        "https://frontend-elms.vercel.app",
                         "http://localhost:5173",
                         "http://localhost:3000"
                 )
@@ -90,6 +90,9 @@ public class SecurityConfig {
 
             .authorizeHttpRequests(auth -> auth
 
+                    // Public authentication endpoints
+                    .requestMatchers("/api/auth/**").permitAll()
+
                     // Public Swagger endpoints
                     .requestMatchers(
                             "/swagger-ui/**",
@@ -98,8 +101,8 @@ public class SecurityConfig {
                             "/error"
                     ).permitAll()
 
-                    // Internal service-to-service notification endpoint.
-                    // Controller must validate X-INTERNAL-SECRET.
+                    // Internal service-to-service notification endpoint
+                    // Controller must validate X-INTERNAL-SECRET
                     .requestMatchers(
                             "/api/internal/notifications/leave-events"
                     ).permitAll()
