@@ -36,15 +36,7 @@
     "employee-service": {
       "root": "employee-service/",
       "runtime": "container",
-      "entrypoint": "Dockerfile",
-      "bindings": [
-        {
-          "type": "service",
-          "service": "manager-service",
-          "format": "url",
-          "env": "MANAGER_SERVICE_URL"
-        }
-      ]
+      "entrypoint": "Dockerfile"
     }
   },
   "rewrites": [
